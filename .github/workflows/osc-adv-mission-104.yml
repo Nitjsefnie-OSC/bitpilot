@@ -4,19 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       target_ref:
-        description: Mutation probe branch or SHA
+        description: Candidate or mutation branch or SHA
         required: true
         type: string
 
 permissions: read-all
 
 jobs:
-  mutation:
-    name: mission 104 rejects knowledge proof
+  focused-browser:
+    name: mission 104 browser proof
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,5 +26,55 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend
-      - name: Run mission 104 proof regression
-        run: cargo test --test api paste_value_missions_require_more_than_a_word -- --exact --nocapture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Show Chrome version
+        run: google-chrome --version
+      - name: Build backend
+        working-directory: backend
+        run: cargo build --release --locked
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Start backend
+        working-directory: backend
+        env:
+          RATE_LIMIT_PER_SEC: '100'
+          RATE_LIMIT_BURST: '1000'
+          DATABASE_URL: 'sqlite://ci-e2e.db?mode=rwc'
+          BITPILOT_MAINNET_EXPLORERS: 'http://127.0.0.1:8099/api'
+        run: |
+          ./target/release/bitpilot > backend.log 2>&1 &
+          echo "BACKEND_PID=$!" >> "$GITHUB_ENV"
+      - name: Start frontend
+        working-directory: frontend
+        run: |
+          npm run dev > frontend.log 2>&1 &
+          echo "FRONTEND_PID=$!" >> "$GITHUB_ENV"
+      - name: Wait for servers
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8080/api/runtime >/dev/null \
+               && curl -sf http://localhost:5173 >/dev/null; then
+              echo "servers ready"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::servers did not become ready in time"
+          cat backend/backend.log frontend/frontend.log || true
+          exit 1
+      - name: Run focused Mission 104 browser test
+        working-directory: frontend
+        env:
+          BP_CHROME: /usr/bin/google-chrome
+        run: node e2e/mission-104-proof.test.mjs
+      - name: Server logs on failure
+        if: failure()
+        run: cat backend/backend.log frontend/frontend.log || true
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "${BACKEND_PID}" "${FRONTEND_PID}" 2>/dev/null || true
