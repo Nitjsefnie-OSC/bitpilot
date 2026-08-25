@@ -1,0 +1,33 @@
+name: osc-adv-mission-104
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Mutation probe branch or SHA
+        required: true
+        type: string
+
+permissions: read-all
+
+jobs:
+  mutation:
+    name: mission 104 rejects knowledge proof
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+      - name: Provenance
+        run: |
+          echo "target_ref: ${{ inputs.target_ref }}"
+          echo "tested_sha: $(git rev-parse HEAD)"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - name: Run mission 104 proof regression
+        run: cargo test --test api paste_value_missions_require_more_than_a_word -- --exact --nocapture
